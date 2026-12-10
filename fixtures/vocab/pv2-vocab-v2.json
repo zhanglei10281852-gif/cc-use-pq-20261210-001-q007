@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "pv2-vocab-v2",
+  "events": {
+    "begin": { "symbol": "scan_cycle_open" },
+    "valid": { "symbol": "scan_confirmed" },
+    "uncertain": { "symbol": "scan_doubtful" },
+    "battery": { "symbol": "cell_feed" },
+    "optical": { "symbol": "glass_feed" },
+    "mixed": { "symbol": "blend_feed" },
+    "review": { "symbol": "hold_pen" },
+    "commit": { "symbol": "route_locked" },
+    "end": { "symbol": "scan_cycle_close" }
+  },
+  "outputs": {
+    "battery": "accumulator",
+    "optical": "photovoltaic",
+    "mixed": "optical",
+    "review": "recheck"
+  }
+}

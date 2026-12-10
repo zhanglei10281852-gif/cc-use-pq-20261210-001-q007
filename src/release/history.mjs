@@ -1,5 +1,6 @@
 import { ArchiveError } from '../evidence/archive.mjs';
 import { review } from '../evidence/review.mjs';
+import { storedVocab } from '../contract/vocab.mjs';
 
 function equality(before, after) {
   return JSON.stringify(before) === JSON.stringify(after);
@@ -12,6 +13,7 @@ function comparable(condition, reason) {
 function labIdentity(report) {
   return {
     reference: report.controllers.reference.sha256,
+    referenceVocab: storedVocab(report.vocabs.reference).digest,
     suite: report.suiteHash,
     emulator: report.emulator,
     limits: report.limits,
@@ -22,6 +24,8 @@ function assessConditions(previous, current) {
   const before = labIdentity(previous);
   const after = labIdentity(current);
   comparable(before.reference === after.reference, 'reference ELF differs');
+  comparable(before.referenceVocab === after.referenceVocab,
+    'reference vocabulary differs; physical-station correspondence cannot be compared');
   comparable(before.suite === after.suite, 'input suite or acceptance rules differ');
   comparable(before.emulator === after.emulator, 'QEMU versions differ');
   comparable(equality(before.limits, after.limits), 'capture limits differ');
@@ -31,6 +35,7 @@ function executionFacts(item) {
   return {
     stage: item.analysis.phase,
     route: item.analysis.route,
+    outputLabel: item.analysis.outputLabel,
     path: item.analysis.path,
     state: item.analysis.state,
     termination: item.capture.termination,
@@ -85,8 +90,18 @@ export async function compareReports(archive, beforeId, afterId) {
   };
   for (const item of cases) counts[item.transition] += 1;
   return {
-    before: { id: before.id, candidate: before.controllers.candidate.buildId, decision: before.summary.decision },
-    after: { id: after.id, candidate: after.controllers.candidate.buildId, decision: after.summary.decision },
+    before: {
+      id: before.id,
+      candidate: before.controllers.candidate.buildId,
+      candidateVocab: before.vocabs.candidate.id,
+      decision: before.summary.decision,
+    },
+    after: {
+      id: after.id,
+      candidate: after.controllers.candidate.buildId,
+      candidateVocab: after.vocabs.candidate.id,
+      decision: after.summary.decision,
+    },
     suite: before.suite.id,
     counts,
     cases,

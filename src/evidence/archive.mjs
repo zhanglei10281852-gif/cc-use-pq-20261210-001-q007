@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, open, readdir, rename, rm, stat } from 'node:fs/promise
 import { join, resolve } from 'node:path';
 import { inspectElf } from '../elf/controller.mjs';
 import { decodeJson, readBounded, sha256, suiteDigest } from '../contract/suite.mjs';
+import { storedVocab, vocabDigest } from '../contract/vocab.mjs';
 import { decisionSchema, evidenceKey, summarizeCases } from '../release/decision.mjs';
 
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -60,9 +61,21 @@ function checkReport(report, id) {
   check(Array.isArray(report.cases) && report.cases.length > 0 && report.cases.length <= 48,
     'integrity', 'invalid case count');
   check(report.suiteHash === suiteDigest(report.suite), 'integrity', 'suite hash mismatch');
+  check(report.vocabs && report.vocabs.reference && report.vocabs.candidate,
+    'integrity', 'vocabularies are missing from the report');
+  const referenceVocab = storedVocab(report.vocabs.reference);
+  const candidateVocab = storedVocab(report.vocabs.candidate);
+  check(referenceVocab.digest === report.vocabs.reference.digest &&
+    candidateVocab.digest === report.vocabs.candidate.digest,
+    'integrity', 'stored vocab digest mismatch');
   const { reference, candidate } = report.controllers;
+  check(reference.vocabDigest === vocabDigest(referenceVocab),
+    'integrity', 'reference vocab digest mismatch');
+  check(candidate.vocabDigest === vocabDigest(candidateVocab),
+    'integrity', 'candidate vocab digest mismatch');
   const expectedId = evidenceKey({
-    suiteHash: report.suiteHash, reference, candidate, emulator: report.emulator, limits: report.limits,
+    suiteHash: report.suiteHash, reference, candidate, emulator: report.emulator,
+    limits: report.limits, referenceVocab, candidateVocab,
   });
   check(id === expectedId, 'integrity', 'evidence key mismatch');
   check(report.cases.length === report.suite.cases.length, 'integrity', 'case count mismatch');
@@ -82,6 +95,10 @@ async function hashFile(path, cap) {
 }
 
 async function verifyControllers(directory, report) {
+  const vocabByRole = {
+    reference: storedVocab(report.vocabs.reference),
+    candidate: storedVocab(report.vocabs.candidate),
+  };
   const controllers = [];
   for (const role of roles) {
     const description = report.controllers[role];
@@ -91,7 +108,7 @@ async function verifyControllers(directory, report) {
     const bytes = await readBounded(join(directory, name), description.length);
     check(bytes.length === description.length && sha256(bytes) === description.sha256,
       'integrity', 'controller checksum mismatch: ' + name);
-    const observed = inspectElf(bytes);
+    const observed = inspectElf(bytes, vocabByRole[role]);
     check(JSON.stringify(observed) === JSON.stringify(description),
       'integrity', 'controller map mismatch: ' + name);
     controllers.push({ role, name, length: bytes.length, sha256: observed.sha256 });

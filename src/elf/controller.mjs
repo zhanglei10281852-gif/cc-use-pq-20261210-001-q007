@@ -1,4 +1,5 @@
 import { readBounded, sha256 } from '../contract/suite.mjs';
+import { canonicalEvents, legacyVocab, probeSymbols, vocabDigest } from '../contract/vocab.mjs';
 
 const maxElfBytes = 8 * 1024 * 1024;
 const ptLoad = 1;
@@ -7,17 +8,6 @@ const ptNote = 4;
 const executable = 1;
 const shtSymtab = 2;
 const shtStrtab = 3;
-const names = Object.freeze({
-  cycle_begin: 'begin',
-  valid_scan: 'valid',
-  uncertain_scan: 'uncertain',
-  battery_lane: 'battery',
-  optical_lane: 'optical',
-  mixed_lane: 'mixed',
-  review_lane: 'review',
-  route_commit: 'commit',
-  cycle_end: 'end',
-});
 
 export class ElfError extends Error {
   constructor(reason) {
@@ -146,7 +136,8 @@ function executableRange(programs, pc, size) {
     pc >= segment.address && pc + size <= segment.address + BigInt(segment.size));
 }
 
-function decodeSymbols(bytes, sections, programs) {
+function decodeSymbols(bytes, sections, programs, vocab) {
+  const symbolToEvent = probeSymbols(vocab);
   const symbolTables = sections.filter(({ type }) => type === shtSymtab);
   requireElf(symbolTables.length === 1, 'controller needs a single full symbol table');
   const [table] = symbolTables;
@@ -158,15 +149,17 @@ function decodeSymbols(bytes, sections, programs) {
   for (let pos = table.offset; pos < table.offset + table.size; pos += table.stride) {
     if ((bytes[pos + 4] & 15) !== 2 || bytes.readUInt16LE(pos + 6) === 0) continue;
     const name = symbolName(bytes, strings, bytes.readUInt32LE(pos));
-    if (!Object.hasOwn(names, name)) continue;
+    if (!symbolToEvent.has(name)) continue;
+    const event = symbolToEvent.get(name);
     const pc = bytes.readBigUInt64LE(pos + 8);
     const size = bytes.readBigUInt64LE(pos + 16);
     requireElf(size > 0n && executableRange(programs, pc, size), 'probe outside executable code: ' + name);
-    requireElf(!hits.has(name), 'duplicate probe: ' + name);
-    hits.set(name, { name, event: names[name], pc, size });
+    requireElf(!hits.has(event), 'duplicate probe: ' + name);
+    hits.set(event, { name, event, pc, size });
   }
-  requireElf(hits.size === Object.keys(names).length, 'missing probes: ' +
-    Object.keys(names).filter((name) => !hits.has(name)).join(', '));
+  const missing = canonicalEvents.filter((event) => !hits.has(event));
+  requireElf(missing.length === 0, 'missing probes: ' +
+    missing.map((event) => vocab.events[event].symbol).join(', '));
   const probes = Array.from(hits.values()).sort((a, b) => a.pc < b.pc ? -1 : a.pc > b.pc ? 1 : 0);
   for (let i = 1; i < probes.length; i += 1) {
     const previous = probes[i - 1];
@@ -175,19 +168,20 @@ function decodeSymbols(bytes, sections, programs) {
   return probes;
 }
 
-export function inspectElf(bytes) {
+export function inspectElf(bytes, vocab = legacyVocab()) {
   if (!Buffer.isBuffer(bytes)) throw new ElfError('expected buffer');
   const header = readHeader(bytes);
   const programs = readPrograms(bytes, header);
   requireElf(executableRange(programs, header.entry, 1n), 'entry point outside executable code');
   const buildId = readBuildId(bytes, programs);
   const sections = readSections(bytes, header);
-  const probes = decodeSymbols(bytes, sections, programs);
+  const probes = decodeSymbols(bytes, sections, programs, vocab);
   return {
     sha256: sha256(bytes),
     buildId,
     length: bytes.length,
     kind: 'linux-x86_64-static-exec',
+    vocabDigest: vocabDigest(vocab),
     entry: header.entry.toString(16).padStart(16, '0'),
     probes: probes.map(({ name, event, pc, size }) => ({
       name,
@@ -198,8 +192,8 @@ export function inspectElf(bytes) {
   };
 }
 
-export async function loadElf(path) {
+export async function loadElf(path, vocab = legacyVocab()) {
   const bytes = await readBounded(path, maxElfBytes);
-  return { bytes, description: inspectElf(bytes) };
+  return { bytes, description: inspectElf(bytes, vocab) };
 }
 

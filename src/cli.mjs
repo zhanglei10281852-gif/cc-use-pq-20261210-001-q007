@@ -10,19 +10,26 @@ import { operatorNote } from './evidence/operator-note.mjs';
 import { evidenceServer } from './http/evidence.mjs';
 import { inspectEmulator } from './capture/qemu.mjs';
 import { loadElf } from './elf/controller.mjs';
-import { InputError, integer } from './contract/suite.mjs';
+import { InputError, integer, readBounded, decodeJson } from './contract/suite.mjs';
+import { VocabRegistry } from './contract/vocab-registry.mjs';
+import { describeVocab, legacyVocab, maxVocabBytes, normalizeVocab } from './contract/vocab.mjs';
 
 const common = { store: { type: 'string', default: 'evidence-store' } };
 const strings = (names) => Object.fromEntries(names.map((name) => [name, { type: 'string' }]));
 const options = {
-  assess: { ...common, ...strings(['suite', 'reference', 'candidate', 'deadline-ms', 'trace-bytes']) },
+  assess: {
+    ...common,
+    ...strings(['suite', 'reference', 'candidate', 'deadline-ms', 'trace-bytes',
+      'reference-vocab', 'candidate-vocab', 'vocab-registry']),
+  },
   list: { ...common, ...strings(['limit']) },
   compare: { ...common, ...strings(['before', 'after']) },
   excerpt: { ...common, ...strings(['id', 'case', 'role', 'event', 'radius']) },
   note: { ...common, ...strings(['id']) },
   show: { ...common, ...strings(['id']) },
   verify: { ...common, ...strings(['id']) },
-  inspect: strings(['elf']),
+  inspect: { ...strings(['elf', 'vocab', 'vocab-registry']) },
+  vocab: { ...strings(['registry', 'file', 'vocab-registry']) },
   serve: { ...common, ...strings(['port']) },
   doctor: {},
 };
@@ -48,17 +55,51 @@ function help() {
   process.stdout.write([
     'Sortline Evidence',
     '  assess --suite FILE --reference ELF --candidate ELF [--store DIR]',
+    '         [--reference-vocab ID|DIGEST] [--candidate-vocab ID|DIGEST] [--vocab-registry DIR]',
     '  list [--limit N] [--store DIR]',
     '  compare --before DIGEST --after DIGEST [--store DIR]',
     '  excerpt --id DIGEST --case NAME --role SIDE [--event NAME] [--radius N]',
     '  note --id DIGEST [--store DIR]',
     '  show --id DIGEST [--store DIR]',
     '  verify --id DIGEST [--store DIR]',
-    '  inspect --elf FILE',
+    '  inspect --elf FILE [--vocab ID|DIGEST] [--vocab-registry DIR]',
+    '  vocab register --file VOCAB.json [--registry DIR]',
+    '  vocab list [--registry DIR]',
     '  serve [--port N] [--store DIR]',
     '  doctor',
     '',
   ].join('\n'));
+}
+
+function registryPath(flags, archive) {
+  const explicit = flags.registry?.trim() || flags['vocab-registry']?.trim();
+  return explicit || (archive ? archive.root + '-vocabs' : 'evidence-store-vocabs');
+}
+
+async function resolveVocab(registry, specifier) {
+  if (!specifier?.trim()) return legacyVocab();
+  try {
+    return await registry.resolve(specifier.trim());
+  } catch (error) {
+    throw new InputError('vocab', error.message);
+  }
+}
+
+async function vocabCommand(flags, archive) {
+  const registry = new VocabRegistry(registryPath(flags, archive));
+  const action = flags._?.[0];
+  if (action === 'register') {
+    const file = required(flags, 'file');
+    const vocab = normalizeVocab(decodeJson(await readBounded(file, maxVocabBytes), 'vocab'));
+    const result = await registry.register(file);
+    print({ action: 'registered', ...result, ...describeVocab(vocab) });
+    return 0;
+  }
+  if (action === 'list') {
+    print({ registry: registry.root, legacy: describeVocab(legacyVocab()), entries: await registry.list() });
+    return 0;
+  }
+  throw new InputError('vocab', "expected 'register --file' or 'list'");
 }
 
 async function serve(flags, archive, signal) {
@@ -85,8 +126,14 @@ export async function main(args, signal) {
     return 0;
   }
   if (!Object.hasOwn(options, command)) throw new InputError('command', 'unknown operation ' + command);
-  const { values } = parseArgs({ args: rest, options: options[command] });
+  const { values, positionals } = parseArgs({
+    args: rest, options: options[command], allowPositionals: command === 'vocab',
+  });
   const archive = Object.hasOwn(values, 'store') ? new Archive(values.store) : null;
+  if (command === 'vocab') {
+    values._ = positionals;
+    return vocabCommand(values, archive);
+  }
   if (command === 'serve') {
     await serve(values, archive, signal);
     return 0;
@@ -96,7 +143,9 @@ export async function main(args, signal) {
     return 0;
   }
   if (command === 'inspect') {
-    print((await loadElf(required(values, 'elf'))).description);
+    const registry = new VocabRegistry(registryPath(values, archive));
+    const vocab = await resolveVocab(registry, values.vocab);
+    print((await loadElf(required(values, 'elf'), vocab)).description);
     return 0;
   }
   if (command === 'list') {
@@ -125,11 +174,16 @@ export async function main(args, signal) {
     print(command === 'show' ? await archive.read(id) : await review(archive, id));
     return 0;
   }
+  const vocabRegistry = new VocabRegistry(registryPath(values, archive));
+  const referenceVocab = await resolveVocab(vocabRegistry, values['reference-vocab']);
+  const candidateVocab = await resolveVocab(vocabRegistry, values['candidate-vocab']);
   const result = await assess({
     archive, signal,
     suitePath: required(values, 'suite'),
     referencePath: required(values, 'reference'),
     candidatePath: required(values, 'candidate'),
+    referenceVocab,
+    candidateVocab,
     limits: {
       milliseconds: number(values, 'deadline-ms', undefined, 1, 15000),
       traceBytes: number(values, 'trace-bytes', undefined, 64, 8 * 1024 * 1024),

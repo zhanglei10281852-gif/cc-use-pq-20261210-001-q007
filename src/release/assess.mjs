@@ -1,4 +1,5 @@
 import { loadSuite, suiteDigest } from '../contract/suite.mjs';
+import { legacyVocab } from '../contract/vocab.mjs';
 import { loadElf } from '../elf/controller.mjs';
 import { captureController, captureRecord, inspectEmulator, limits, withControllers } from '../capture/qemu.mjs';
 import { analyzeCycle } from '../trace/cycle.mjs';
@@ -9,10 +10,12 @@ function abortIfRequested(signal) {
 }
 
 async function prepareAssessment(request) {
+  const referenceVocab = request.referenceVocab ?? legacyVocab();
+  const candidateVocab = request.candidateVocab ?? legacyVocab();
   const [suite, reference, candidate, emulator] = await Promise.all([
     loadSuite(request.suitePath),
-    loadElf(request.referencePath),
-    loadElf(request.candidatePath),
+    loadElf(request.referencePath, referenceVocab),
+    loadElf(request.candidatePath, candidateVocab),
     inspectEmulator(),
   ]);
   abortIfRequested(request.signal);
@@ -24,7 +27,10 @@ async function prepareAssessment(request) {
     limits: limits(request.limits),
   };
   return {
-    plan: { id: evidenceKey(identity), suite, ...identity },
+    plan: {
+      id: evidenceKey({ ...identity, referenceVocab, candidateVocab }),
+      suite, ...identity, referenceVocab, candidateVocab,
+    },
     binaries: { reference: reference.bytes, candidate: candidate.bytes },
   };
 }
@@ -37,7 +43,8 @@ async function captureSide(context, role, item, index) {
     signal: context.signal,
   });
   abortIfRequested(context.signal);
-  const analysis = analyzeCycle(context.plan[role], captured);
+  const vocab = role === 'reference' ? context.plan.referenceVocab : context.plan.candidateVocab;
+  const analysis = analyzeCycle(context.plan[role], captured, vocab);
   const traceFile = await context.publication.trace(index, role, captured.trace);
   return {
     traceFile,
@@ -51,7 +58,10 @@ async function assessCases(context) {
   for (const [index, item] of context.plan.suite.cases.entries()) {
     const reference = await captureSide(context, 'reference', item, index);
     const candidate = await captureSide(context, 'candidate', item, index);
-    const compared = compareCase(item, reference.analysis, candidate.analysis);
+    const compared = compareCase(item, reference.analysis, candidate.analysis, {
+      reference: context.plan.referenceVocab,
+      candidate: context.plan.candidateVocab,
+    });
     results.push({ ...compared, reference, candidate });
   }
   return results;

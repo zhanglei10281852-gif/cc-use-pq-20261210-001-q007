@@ -1,4 +1,5 @@
 import { phases, stations } from '../contract/suite.mjs';
+import { legacyVocab, outputLabels } from '../contract/vocab.mjs';
 
 const traceLine = /^Trace (\d+): 0x[0-9a-f]+ \[[0-9a-f]+\/([0-9a-f]{16})\/[0-9a-f]+\/[0-9a-f]+\](?: .*)?$/;
 const cueLimit = 48;
@@ -66,13 +67,17 @@ function validateSequence(cues, add) {
   return observations;
 }
 
-function decodeOutput(stdout, add) {
+function decodeOutput(stdout, vocab, add) {
   const normalized = stdout.replace(/\r\n/g, '\n');
-  if (!/^(battery|optical|mixed|review)\n$/.test(normalized)) {
+  const newline = normalized.indexOf('\n');
+  if (newline === -1 || newline !== normalized.length - 1) {
     add('invalid-controller-output');
-    return null;
+    return { route: null, label: null };
   }
-  return normalized.trimEnd();
+  const label = normalized.slice(0, newline);
+  const route = outputLabels(vocab).get(label) ?? null;
+  if (route === null) add('invalid-controller-output');
+  return { route, label };
 }
 
 function captureFailure(capture) {
@@ -83,7 +88,7 @@ function captureFailure(capture) {
   return { kind: capture.termination, detail: capture.signal };
 }
 
-export function analyzeCycle(controller, capture) {
+export function analyzeCycle(controller, capture, vocab = legacyVocab()) {
   const indexed = describeMap(controller);
   const recorder = makeIssueRecorder();
   const cues = [];
@@ -121,9 +126,12 @@ export function analyzeCycle(controller, capture) {
 
   if (instructionCount === 0) recorder.add('missing-execution');
   const observations = validateSequence(cues, recorder.add);
-  const output = decodeOutput(capture.stdout, recorder.add);
+  const decoded = decodeOutput(capture.stdout, vocab, recorder.add);
+  const output = decoded.route;
+  const outputLabel = decoded.label;
   if (output !== null && observations.route !== null && output !== observations.route) {
-    recorder.add('route-output-conflict', null, observations.route + ' vs ' + output);
+    recorder.add('route-output-conflict', null,
+      observations.route + ' vs ' + outputLabel + ' (' + output + ')');
   }
   const failure = captureFailure(capture);
   if (failure) recorder.add('incomplete-execution', null, failure.kind);
@@ -132,7 +140,9 @@ export function analyzeCycle(controller, capture) {
     state: Object.keys(diagnostics.issueCounts).length === 0 ? 'verified' : 'insufficient',
     ...observations,
     output,
+    outputLabel,
     path: cues.map(({ event }) => event),
+    cueSymbols: cues.map(({ symbol }) => symbol),
     cues,
     instructionCount,
     cycleInstructionCount,

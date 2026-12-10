@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "legacy-vocab-v1",
+  "events": {
+    "begin": { "symbol": "cycle_begin" },
+    "valid": { "symbol": "valid_scan" },
+    "uncertain": { "symbol": "uncertain_scan" },
+    "battery": { "symbol": "battery_lane" },
+    "optical": { "symbol": "optical_lane" },
+    "mixed": { "symbol": "mixed_lane" },
+    "review": { "symbol": "review_lane" },
+    "commit": { "symbol": "route_commit" },
+    "end": { "symbol": "cycle_end" }
+  },
+  "outputs": {
+    "battery": "battery",
+    "optical": "optical",
+    "mixed": "mixed",
+    "review": "review"
+  }
+}

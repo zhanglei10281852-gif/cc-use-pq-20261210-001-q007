@@ -30,17 +30,24 @@ function caseProjection(item) {
   return {
     id: item.id,
     decision: item.decision,
+    finding: item.finding,
     pathChanged: item.pathChanged,
     reasons: item.reasons,
+    symbolRenames: item.symbolRenames,
+    labelRenames: item.labelRenames,
     reference: {
       termination: item.reference.capture.termination,
       buildPath: item.reference.analysis.path,
+      probeSymbols: item.reference.analysis.cueSymbols,
       observedRoute: item.reference.analysis.route,
+      outputLabel: item.reference.analysis.outputLabel,
     },
     candidate: {
       termination: item.candidate.capture.termination,
       buildPath: item.candidate.analysis.path,
+      probeSymbols: item.candidate.analysis.cueSymbols,
       observedRoute: item.candidate.analysis.route,
+      outputLabel: item.candidate.analysis.outputLabel,
     },
   };
 }
@@ -51,6 +58,10 @@ function reportProjection(report) {
     id: report.id,
     createdAt: report.createdAt,
     suite: report.suite.id,
+    vocabs: {
+      reference: { id: report.vocabs.reference.id, digest: report.vocabs.reference.digest },
+      candidate: { id: report.vocabs.candidate.id, digest: report.vocabs.candidate.digest },
+    },
     controllers: {
       reference: report.controllers.reference.buildId,
       candidate: report.controllers.candidate.buildId,

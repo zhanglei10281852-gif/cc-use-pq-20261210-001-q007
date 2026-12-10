@@ -10,7 +10,8 @@ export const defaultLimits = Object.freeze({
   traceBytes: 3 * 1024 * 1024,
   stdoutBytes: 1024,
 });
-const qemu = '/usr/bin/qemu-x86_64';
+export const emulatorPath = process.env.SORTLINE_QEMU || '/usr/bin/qemu-x86_64';
+const qemu = emulatorPath;
 
 export function limits(raw = {}) {
   return {
